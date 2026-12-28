@@ -1,16 +1,19 @@
-# 🔐 Security
+# Security
 .env
 .env.*
+!.env.example
 
-# 📄 PDF and test files
-*.pdf
-
-# 🐍 Python
+# Python
 __pycache__/
 *.pyc
 venv/
-.env/
+.venv/
 *.egg-info/
+.pytest_cache/
 
-# 🗃️ Streamlit cache
+# Streamlit cache
 .streamlit/
+
+# PDFs, except the sample that ships with the repo
+*.pdf
+!sample_resume.pdf

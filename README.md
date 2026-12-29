@@ -1,95 +1,74 @@
-# Ask My Resume - Streamlit LLM Application
+# Ask My Resume
 
-## 📄 Description
-A mini project that lets you interact with your resume PDF using Retrieval-Augmented Generation (RAG) via LangChain.
+Ask questions about a PDF and get answers with the page they came from.
+Follow-up questions work, because the thread is carried into retrieval.
 
-🔗 **Streamlit App:** [https://chaitrasutari-askmyresume.streamlit.app/](https://chaitrasutari-askmyresume.streamlit.app/)
+Live app: https://chaitrasutari-askmyresume.streamlit.app/
 
-## 🚀 Features
-- Upload a resume (PDF)
-- Ask natural language questions ("What are my skills?", "Summarize my experience")
-- Built with LangChain, FAISS, HuggingFace Embeddings, and HuggingFace LLMs
-- Simple CLI and Streamlit UI
+## How the memory works
 
+A retriever alone cannot handle "what about the second one?" — those words
+match nothing in the document. So each turn runs twice through the model:
 
-## 🧠 Tech Stack
-| Tool               | Purpose                          |
-|--------------------|----------------------------------|
-| LangChain          | Document parsing, chaining logic |
-| HuggingFace        | Embeddings + Free LLM            |
-| FAISS              | Vector DB for similarity search  |
-| Streamlit          | Simple web UI                    |
+1. **Rewrite.** The recent turns plus the new question produce a standalone
+   question. "What about the second one?" becomes "What does VisionIQ do?"
+2. **Retrieve and answer.** The standalone question fetches chunks from FAISS,
+   and the answer is generated from those chunks only.
 
-## 📁 Project Structure
+The last `MEMORY_TURNS` turns are kept, five by default, so a long chat cannot
+grow the prompt without limit. The first question is never rewritten, since
+there is nothing to resolve it against.
+
 ```
-ask-my-resume/
-├── app.py              # CLI interface
-├── streamlit_app.py    # Streamlit web UI
-├── rag_pipeline.py     # RAG pipeline logic
-├── config.py           # Paths and model config
-├── resume.pdf          # Sample resume for demo
-├── requirements.txt    # Dependencies
-└── .env                # API keys
+question ──> rewrite with history ──> FAISS search ──> answer from extracts
+                                                           │
+                                                   stored as a turn
 ```
 
-## ⚙️ Installation
+Both steps are small LCEL chains, `prompt | llm | parser`. The older
+`ConversationalRetrievalChain` helper did the same thing, but it was removed in
+LangChain 1.0.
+
+## Run it
+
 ```bash
-git clone https://github.com/yourusername/ask-my-resume.git
-cd ask-my-resume
-python -m venv venv
-source venv/bin/activate  # or venv\Scripts\activate on Windows
 pip install -r requirements.txt
+cp .env.example .env            # add your Hugging Face token
+streamlit run streamlit_app.py  # or: python app.py path/to/file.pdf
 ```
 
-## 🔑 Setup
-Create a `.env` file:
-```
-HUGGINGFACEHUB_API_TOKEN=hf_...
-```
-Update `config.py` with your actual PDF path and model if needed.
+In the terminal app, `reset` clears the thread and `exit` quits.
 
-## 💬 CLI Usage
+## Settings
+
+Every value in `config.py` can be overridden with an environment variable:
+`RESUME_PDF_PATH`, `EMBEDDING_MODEL`, `LLM_MODEL`, `CHUNK_SIZE`,
+`CHUNK_OVERLAP`, `TOP_K`, `MEMORY_TURNS`.
+
+| Part | Default |
+|---|---|
+| Embeddings | `sentence-transformers/all-MiniLM-L6-v2` |
+| Model | `HuggingFaceH4/zephyr-7b-beta`, through the Hugging Face Inference API |
+| Index | FAISS, in memory |
+| Chunks | 800 characters, 120 overlapping |
+
+## Test
+
 ```bash
-python app.py
-```
-Example:
-```
-What are my projects?
+pytest
 ```
 
-## 🌐 Streamlit UI
-### Run it:
-```bash
-streamlit run streamlit_app.py
-```
+11 tests, using a fake model and fake embeddings so nothing is downloaded. They
+cover the rewrite, the memory window, `reset`, the top-k cap, and the errors for
+a missing PDF, a scanned PDF and a missing token.
 
-## Sample Questions
-- What are my key skills?
-- What frameworks do I know?
-- Summarize my experience
+## Notes and limits
 
-## 🚀 Future Scope
-
-- **🕒 Latency Optimization**  
-  Current responses from the LLM introduce noticeable delays, especially for large PDFs or complex questions. To improve user experience:
-  - Integrate asynchronous processing with background task queues (e.g., `Celery`, `FastAPI + async`)
-  - Cache previous responses using Redis or local storage
-  - Switch to faster, quantized models or hosted LLMs like `ollama`, `gpt4all`, or use OpenAI with batching
-
-- **📁 Support for Multiple File Types**  
-  Extend support beyond PDFs to include DOCX, TXT, or HTML files using LangChain-compatible loaders.
-
-- **📦 Local Embeddings & Models**  
-  Reduce dependency on Hugging Face endpoints by serving local models with `Instructor-XL`, `LLaMA`, or `BGE`.
-
-- **📜 Conversational History**  
-  Maintain a chat-like experience with full question-answer history, context retention, and follow-ups.
-
-- **🧠 Semantic Chunking Improvements**  
-  Replace static chunking with smarter approaches like sentence-aware chunking or semantic segmentation for better QA accuracy.
-
-- **🔒 Authentication & User Isolation**  
-  Add user authentication to allow personalized resume uploads, embeddings per user, and private sessions.
-
-## 💼 Why This Project?
-> Built to demonstrate hands-on RAG experience using LangChain, and HuggingFace Embeddings.
+- The index is rebuilt on every upload and lives in memory, which suits one
+  document at a time but not a large library.
+- A scanned PDF has no text layer and is rejected with an explanation. Running
+  OCR first would fix it.
+- Answers come only from retrieved extracts, so a fact spread across distant
+  pages can be missed.
+- Each turn makes two model calls, so a follow-up costs roughly twice a first
+  question.
